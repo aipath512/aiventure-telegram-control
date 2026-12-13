@@ -19,7 +19,7 @@ import { waSig } from "./index.js";
  * Textul răspunsului NU e rescris de AI: se publică exact cum l-ați trimis (se scot doar marcajele [1][2] și lista „Sources”).
  * NEVOI: KV BLOG (aceeași ca blogul), secretul GITHUB_TOKEN (deja folosit de blog), binding AI (Workers AI).
  */
-export const INTREBARI_VERSION = "intrebari v1.7 · 2026-12-13";
+export const INTREBARI_VERSION = "intrebari v1.8 · 2026-12-13";
 const REPO = "aipath512/aiventure";
 const BRANCH = "main";
 const SITE = "https://aiventure.ro";
@@ -288,6 +288,20 @@ async function verific(env, chatId) {
 }
 
 // ---------- /adaug ----------
+// v1.8: traducerea în engleză la publicare (ghidul /en/questions/<domeniu>/). Dacă AI-ul nu răspunde, întrebarea apare doar în română.
+async function traduEn(env, it) {
+  if (!env.AI) return null;
+  const prompt = `Translate this question and answer from Romanian into clear British English for a business audience. Keep brand and product names, numbers and the paragraph separator ";;" exactly. Prices in lei: keep the lei amount and add the euro equivalent at 5.2 lei = 1 euro, with "excluding VAT". Return ONLY JSON: {"q":"...","a":"..."}\n\nQUESTION: ${it.q}\nANSWER: ${it.a}`;
+  try {
+    const out = await env.AI.run(MODEL, { messages: [{ role: "user", content: prompt }], max_tokens: 1800, temperature: 0.1 });
+    const r = out && out.response;
+    const j = typeof r === "object" && r ? r : JSON.parse(String(r || "").match(/\{[\s\S]*\}/)[0]);
+    const q = String(j.q || "").trim(), a = String(j.a || "").trim();
+    if (q.length < 8 || a.length < 20) return null;
+    return { q, a, slug: slugify(q) };
+  } catch (_) { return null; }
+}
+
 async function adaug(env, chatId) {
   const raw = await env.BLOG.get(kPreview(chatId));
   if (!raw) return "Întâi /verific (previzualizarea), apoi /adaug.";
@@ -300,7 +314,9 @@ async function adaug(env, chatId) {
     let slug = it.slug, n = 2;
     while (used.has(`${it.domeniu}/${slug}`)) slug = `${it.slug}-${n++}`;
     used.add(`${it.domeniu}/${slug}`);
-    reg.intrebari.push({ ...it, slug });
+    const en = it.en || await traduEn(env, it);
+    if (en) { const ens = new Set(reg.intrebari.filter((x) => x.en).map((x) => x.en.slug)); let s2 = en.slug, k = 2; while (ens.has(s2)) s2 = `${en.slug}-${k++}`; en.slug = s2; }
+    reg.intrebari.push(en ? { ...it, slug, en } : { ...it, slug });
     added.push(`${SITE}/intrebari/${it.domeniu}/${slug}/`);
   }
   reg._meta.data = new Date().toISOString().slice(0, 10);
@@ -313,7 +329,8 @@ async function adaug(env, chatId) {
   let mailLine = "";
   if (state.viz) mailLine = "\n\n" + await emailVizitator(env, state.viz, items[0], added[0]);
   const total = reg.intrebari.filter((x) => x.domeniu === items[0].domeniu && x.publicat).length;
-  const msg = `PUBLICAT ✅ ${added.length} ${added.length === 1 ? "întrebare" : "întrebări"}.\n📊 Ghidul ${items[0].domeniu.toUpperCase()} are acum ${total} de întrebări.\nPaginile apar în ~2 minute (generare + sitemap + IndexNow):\n\n${added.join("\n")}${mailLine}`;
+  const nEn = reg.intrebari.filter((x) => x.domeniu === items[0].domeniu && x.publicat && x.en).length;
+  const msg = `PUBLICAT ✅ ${added.length} ${added.length === 1 ? "întrebare" : "întrebări"}.\n📊 Ghidul ${items[0].domeniu.toUpperCase()} are acum ${total} de întrebări (${nEn} și în engleză).\nPaginile apar în ~2 minute (generare + sitemap + IndexNow):\n\n${added.join("\n")}${mailLine}`;
   return [msg, await postareLinkedin(env, items[0], added[0], total)];
 }
 

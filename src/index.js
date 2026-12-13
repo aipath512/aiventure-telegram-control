@@ -3,6 +3,7 @@
  *
  * v1.8 față de v1.7: blog v1.4 — IndexNow automat la /publica + comanda /anunta (toate articolele).
  *
+ * v2.8 față de v2.7: la /adaug fiecare întrebare primește și traducerea în engleză (ghidul /en/questions/geo/).
  * v2.7 față de v2.6: /vizite și raportul de vizite în mesajul de la 8:45 (contorul e în middleware-ul aiventure.ro, tabelul vizite din D1 aiventure-leads).
  * v2.6 față de v2.5: propuneri zilnice (cron 06:45 UTC = 8:45 București iarna), /propuneri, /sterg; după /adaug: numărul total + postarea LinkedIn.
  * v2.5 față de v2.4: link WhatsApp scurt și semnat (/wa/<id>/<sig>), nu URL lung codat în Telegram.
@@ -72,7 +73,7 @@ import { blogCommand, blogCollect } from "./blog.js";
 import { handleScrie, scrieLink } from "./scrie.js";
 import { intrebareCommand, intrebareCollect, intrebareOpen, propuneri } from "./intrebari.js";
 import { raportVizite } from "./vizite.js";
-const VERSION = "v2.7 · 2026-12-13";
+const VERSION = "v2.8 · 2026-12-13";
 const GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql";
 const DB_NAMES = { "0d6de488-285f-458b-b4b0-5f9ac913c5f1": "b2b-romania-db" };
 // Cote incluse în Workers Paid (D1): 25 mld citiri / lună, 50 mil scrieri / lună. Peste cotă: 1 USD / mld citiri, 1 USD / mil scrieri.
