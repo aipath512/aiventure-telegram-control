@@ -1,4 +1,4 @@
-// vizite.js v1.0 · 2026-12-13 — raportul contorului de vizite aiventure.ro (tabelul vizite din D1 aiventure-leads, scris de site).
+// vizite.js v1.1 · 2026-12-13 — raportul contorului de vizite aiventure.ro (tabelul vizite din D1 aiventure-leads, scris de site).
 // /vizite = ieri și azi; /vizite 7 = ultimele 7 zile. Apare și în mesajul zilnic de la 8:45.
 const zi = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Bucharest" }).format(d);
 const ETICHETE = { "om": "👤 oameni", "robot-ai": "🤖 roboți AI", "motor-cautare": "🔎 Google/Bing", "alt-robot": "⚙️ alți roboți" };
@@ -10,6 +10,11 @@ export async function raportVizite(env, zile = 1) {
   const de = zi(new Date(Date.now() - n * 86400000));
   const pana = n === 1 ? de : azi;   // 1 = doar ieri; N = ultimele N zile, cu azi inclus
   try {
+    // corecție unică: primele ~40 de minute din 13.12.2026 au numărat drept „oameni” ~260 de pagini citite de auditorul automat AiVenture
+    if (env.BLOG && !(await env.BLOG.get("vizite:corectie-20261213"))) {
+      await env.LEADS.prepare("DELETE FROM vizite WHERE zi = '2026-12-13'").run();
+      await env.BLOG.put("vizite:corectie-20261213", new Date().toISOString());
+    }
     const tot = await env.LEADS.prepare("SELECT tip, SUM(n) s FROM vizite WHERE zi BETWEEN ?1 AND ?2 GROUP BY tip").bind(de, pana).all();
     const ghid = await env.LEADS.prepare("SELECT tip, SUM(n) s FROM vizite WHERE zi BETWEEN ?1 AND ?2 AND pagina LIKE '/intrebari/%' GROUP BY tip").bind(de, pana).all();
     const top = await env.LEADS.prepare("SELECT pagina, SUM(n) s FROM vizite WHERE zi BETWEEN ?1 AND ?2 AND tip = 'om' AND pagina LIKE '/intrebari/geo/%/' GROUP BY pagina ORDER BY s DESC LIMIT 3").bind(de, pana).all();
