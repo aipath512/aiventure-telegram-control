@@ -3,6 +3,7 @@
  *
  * v1.8 față de v1.7: blog v1.4 — IndexNow automat la /publica + comanda /anunta (toate articolele).
  *
+ * v2.5 față de v2.4: link WhatsApp scurt și semnat (/wa/<id>/<sig>), nu URL lung codat în Telegram.
  * v2.4 față de v2.3: telefon WhatsApp al vizitatorului -> link wa.me cu mesajul gata scris (la primire și la /adaug).
  * v2.3 față de v2.2: /intrebare #N leagă răspunsul de întrebarea vizitatorului N; la /adaug vizitatorul primește linkul pe e-mail
  *   (bindings noi: LEADS = D1 aiventure-leads, EMAIL = service aiventure-email).
@@ -68,7 +69,7 @@
 import { blogCommand, blogCollect } from "./blog.js";
 import { handleScrie, scrieLink } from "./scrie.js";
 import { intrebareCommand, intrebareCollect, intrebareOpen } from "./intrebari.js";
-const VERSION = "v2.4 · 2026-12-13";
+const VERSION = "v2.5 · 2026-12-13";
 const GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql";
 const DB_NAMES = { "0d6de488-285f-458b-b4b0-5f9ac913c5f1": "b2b-romania-db" };
 // Cote incluse în Workers Paid (D1): 25 mld citiri / lună, 50 mil scrieri / lună. Peste cotă: 1 USD / mld citiri, 1 USD / mil scrieri.
@@ -85,6 +86,7 @@ export default {
     if (url.pathname === "/scrie" || url.pathname.startsWith("/scrie/")) return handleScrie(request, env, url);
     if (url.pathname === "/telegram") return handleTelegram(request, env, ctx);
     if (url.pathname === "/vizitator") return handleVizitator(request, env);
+    if (url.pathname.startsWith("/wa/")) return handleWa(env, url);
     return new Response("Not found", { status: 404 });
   }
 };
@@ -103,8 +105,27 @@ async function handleVizitator(request, env) {
     if (n >= 100) return Response.json({ ok: false, error: "plafon" }, { status: 429 });
     await env.BLOG.put(k, String(n + 1), { expirationTtl: 172800 });
   }
-  await send(env, env.TELEGRAM_CHAT_ID, `❓ ÎNTREBARE DE LA UN VIZITATOR${id ? " #" + id : ""}\n\n${q}\n\nPagina: https://aiventure.ro${page.startsWith("/") ? page : "/"}\nE-mail: ${email || "(nu a lăsat)"}\nWhatsApp: ${tel ? "+" + tel + "\n📲 Scrieți-i acum: https://wa.me/" + tel + "?text=" + encodeURIComponent("Bună ziua, sunt Dan Ionescu de la AiVenture. Am primit întrebarea dumneavoastră de pe aiventure.ro: „" + q.slice(0, 200) + "”. Vă răspund în curând.") : "(nu a lăsat)"}\n\nCa s-o adăugați în ghid: /intrebare #${id || "N"}, apoi Q: ... R: ...`);
+  const wa = tel && id ? `\n📲 Scrieți-i pe WhatsApp: ${new URL(request.url).origin}/wa/${id}/${await waSig(env, id)}` : "";
+  await send(env, env.TELEGRAM_CHAT_ID, `❓ ÎNTREBARE DE LA UN VIZITATOR${id ? " #" + id : ""}\n\n${q}\n\nPagina: https://aiventure.ro${page.startsWith("/") ? page : "/"}\nE-mail: ${email || "(nu a lăsat)"}\nWhatsApp: ${tel ? "+" + tel : "(nu a lăsat)"}${wa}\n\nCa s-o adăugați în ghid: /intrebare #${id || "N"}, apoi Q: ... R: ..., apoi /verific și /adaug`);
   return Response.json({ ok: true });
+}
+
+// v2.5: link scurt /wa/<id>/<semnătură> -> wa.me cu mesajul gata scris (numărul nu apare în Telegram ca text lung,
+// iar semnătura HMAC împiedică pe oricine altcineva să afle numerele vizitatorilor încercând /wa/1, /wa/2 ...).
+export async function waSig(env, id) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(env.TELEGRAM_WEBHOOK_SECRET || "x")), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("wa:" + id)));
+  return [...sig.slice(0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function handleWa(env, url) {
+  const m = url.pathname.match(/^\/wa\/(\d{1,9})\/([a-f0-9]{12})\/?$/);
+  if (!m || !env.LEADS || m[2] !== await waSig(env, m[1])) return new Response("Not found", { status: 404 });
+  const row = await env.LEADS.prepare("SELECT * FROM intrebari_vizitatori WHERE id = ?").bind(Number(m[1])).first().catch(() => null);
+  if (!row || !row.telefon) return new Response("Not found", { status: 404 });
+  const text = row.raspuns_url
+    ? `Bună ziua, sunt Dan Ionescu de la AiVenture. Am publicat răspunsul la întrebarea dumneavoastră: ${row.raspuns_url}`
+    : `Bună ziua, sunt Dan Ionescu de la AiVenture. Am primit întrebarea dumneavoastră de pe aiventure.ro: „${String(row.intrebare).slice(0, 200)}”. Vă răspund în curând.`;
+  return Response.redirect(`https://wa.me/${row.telefon}?text=${encodeURIComponent(text)}`, 302);
 }
 
 function safeEqual(a, b) {

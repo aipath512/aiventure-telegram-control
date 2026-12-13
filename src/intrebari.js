@@ -1,3 +1,4 @@
+import { waSig } from "./index.js";
 /**
  * AIVENTURE ÎNTREBĂRI PRIN TELEGRAM — v1.0 · 2026-12-13
  *
@@ -17,7 +18,7 @@
  * Textul răspunsului NU e rescris de AI: se publică exact cum l-ați trimis (se scot doar marcajele [1][2] și lista „Sources”).
  * NEVOI: KV BLOG (aceeași ca blogul), secretul GITHUB_TOKEN (deja folosit de blog), binding AI (Workers AI).
  */
-export const INTREBARI_VERSION = "intrebari v1.4 · 2026-12-13";
+export const INTREBARI_VERSION = "intrebari v1.5 · 2026-12-13";
 const REPO = "aipath512/aiventure";
 const BRANCH = "main";
 const SITE = "https://aiventure.ro";
@@ -316,7 +317,9 @@ async function emailVizitator(env, viz, item, url) {
   if (!env.LEADS || !env.EMAIL) return "E-mail: neconfigurat (LEADS / EMAIL).";
   const row = await env.LEADS.prepare("SELECT * FROM intrebari_vizitatori WHERE id = ?").bind(viz).first().catch(() => null);
   if (!row) return `E-mail: nu găsesc întrebarea vizitatorului #${viz}.`;
-  const wa = row.telefon ? `\n📲 Trimiteți-i și pe WhatsApp: https://wa.me/${row.telefon}?text=${encodeURIComponent("Bună ziua, sunt Dan Ionescu de la AiVenture. Am publicat răspunsul la întrebarea dumneavoastră: " + url)}` : "";
+  try { await env.LEADS.prepare("ALTER TABLE intrebari_vizitatori ADD COLUMN raspuns_url TEXT").run(); } catch (_) { /* există */ }
+  await env.LEADS.prepare("UPDATE intrebari_vizitatori SET raspuns_url = ? WHERE id = ?").bind(url, viz).run().catch(() => {});
+  const wa = row.telefon ? `\n📲 Trimiteți-i și pe WhatsApp: https://aiventure-telegram-control.aipath512.workers.dev/wa/${viz}/${await waSig(env, viz)}` : "";
   await env.LEADS.prepare("UPDATE intrebari_vizitatori SET stare = 'raspunsa' WHERE id = ?").bind(viz).run().catch(() => {});
   if (!row.email) return `Întrebarea vizitatorului #${viz} marcată „răspunsă” (nu a lăsat e-mail).${wa}`;
   const link = url + "?utm_source=email&utm_medium=raspuns-vizitator&utm_campaign=ghid-intrebari";
