@@ -3,6 +3,9 @@
  *
  * v1.8 față de v1.7: blog v1.4 — IndexNow automat la /publica + comanda /anunta (toate articolele).
  *
+ * v2.1 față de v2.0: ÎNTREBĂRI (src/intrebari.js) — /intrebare, /verific, /adaug: Q/R lipite în Telegram -> AI completează titlu SEO,
+ *   descriere, cuvinte cheie, capitol -> registrul data/intrebari.json din aipath512/aiventure -> paginile /intrebari/<domeniu>/.
+ *   /anulez șterge întâi ciorna de întrebări, dacă e deschisă. Binding nou: AI (Workers AI).
  * v2.0 față de v1.9: PAGINA DE SCRIS (src/scrie.js) — /scrie trimite un link personal 12 h; formular fără limită de lungime,
  *   câmpuri obligatorii (titlu, descriere 70–160, minim 3 cuvinte cheie, text, minim 2 întrebări), curățare text ChatGPT/Perplexity,
  *   „Verifică” + „Publică” (același cod de publicare ca /publica). Rute: GET /scrie, POST /scrie/verifica, POST /scrie/publica.
@@ -60,7 +63,8 @@
  */
 import { blogCommand, blogCollect } from "./blog.js";
 import { handleScrie, scrieLink } from "./scrie.js";
-const VERSION = "v2.0 · 2026-11-19";
+import { intrebareCommand, intrebareCollect, intrebareOpen } from "./intrebari.js";
+const VERSION = "v2.1 · 2026-12-13";
 const GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql";
 const DB_NAMES = { "0d6de488-285f-458b-b4b0-5f9ac913c5f1": "b2b-romania-db" };
 // Cote incluse în Workers Paid (D1): 25 mld citiri / lună, 50 mil scrieri / lună. Peste cotă: 1 USD / mld citiri, 1 USD / mil scrieri.
@@ -119,16 +123,16 @@ async function handleTelegram(request, env, ctx) {
   const text = String(msg.text || "").trim();
   if (!text.startsWith("/")) {
     // v1.4: text obișnuit = bucată de articol, dacă o ciornă e deschisă (/articol)
-    try { await blogCollect(env, chatId, msg); } catch (_) { /* ignorăm */ }
+    try { if (!(await intrebareCollect(env, chatId, msg))) await blogCollect(env, chatId, msg); } catch (_) { /* ignorăm */ }
     return new Response("ok");
   }
   const cmd = text.split(/[\s@]/)[0].toLowerCase();
   const args = text.split(/\s+/).slice(1);
-  ctx.waitUntil(answer(env, chatId, cmd, args, new URL(request.url).origin));
+  ctx.waitUntil(answer(env, chatId, cmd, args, new URL(request.url).origin, text, msg.message_id));
   return new Response("ok");
 }
 
-async function answer(env, chatId, cmd, args, origin) {
+async function answer(env, chatId, cmd, args, origin, rawText, msgId) {
   let reply;
   try {
     if (cmd === "/start" || cmd === "/help") reply = helpText();
@@ -141,6 +145,7 @@ async function answer(env, chatId, cmd, args, origin) {
     else if (cmd === "/sonda") reply = await sondaOnrc();
     else if (cmd === "/segmente") reply = await segmenteReport(env, args && args[0]);
     else if (cmd === "/scrie") reply = await scrieLink(env, chatId, origin);
+    else if (["/intrebare", "/verific", "/adaug"].includes(cmd) || (cmd === "/anulez" && await intrebareOpen(env, chatId))) reply = await intrebareCommand(env, chatId, cmd, rawText, msgId);
     else if (["/articol", "/editez", "/gata", "/publica", "/anulez", "/anunta"].includes(cmd)) reply = await blogCommand(env, chatId, cmd, args);
     else reply = "Comanda necunoscuta.\n\n" + helpText();
   } catch (e) {
@@ -150,7 +155,7 @@ async function answer(env, chatId, cmd, args, origin) {
 }
 
 function helpText() {
-  return "BLOG aiventure.ro/blog:\n/scrie - RECOMANDAT: link catre pagina de scris (fara limita de lungime, telefon sau laptop)\n/articol - incepe un articol nou, apoi lipiti textul\n   (optional dupa titlu: Descriere: ... / Cuvinte cheie: a, b)\n/editez ART-000033 - modifica un articol (devine v1.1, v1.2 ...)\n/gata - verificare: titlu SEO, descriere, cuvinte cheie, intrebari AI, autor\n/publica - publica pe site\n/anulez - sterge ciorna\n/anunta - anunta toate articolele la Bing/IndexNow (ChatGPT)\n\nComenzi disponibile:\n/ping - test dus-intors\n/status - starea serverului\n/costuri - D1: randuri citite/scrise si cost estimat\n/ore [H] - citiri/scrieri pe ore, de la ora H (implicit 1)\n/zile - ultimele 7 zile\n/noi - firme noi pe luna + diferenta fata de luna precedenta\n/segmente - firme pe vechime (sub 1 an, 1-2, 2-3, peste 3)\n/segmente bilant - la fel, plus peste 3 ani cu bilant (~17 s, ~7,5 mil. citiri)\n/sonda - test acces data.gov.ro din Cloudflare (temporar)\n/help - aceasta lista";
+  return "INTREBARI aiventure.ro/intrebari:\n/intrebare - intrebare noua: lipiti Q: ... si R: ... (mai multe perechi permise)\n/verific - AI completeaza titlul SEO, descrierea, cuvintele cheie, capitolul\n/adaug - publica in ghid (~2 minute)\n/anulez - renunta\n\nBLOG aiventure.ro/blog:\n/scrie - RECOMANDAT: link catre pagina de scris (fara limita de lungime, telefon sau laptop)\n/articol - incepe un articol nou, apoi lipiti textul\n   (optional dupa titlu: Descriere: ... / Cuvinte cheie: a, b)\n/editez ART-000033 - modifica un articol (devine v1.1, v1.2 ...)\n/gata - verificare: titlu SEO, descriere, cuvinte cheie, intrebari AI, autor\n/publica - publica pe site\n/anulez - sterge ciorna\n/anunta - anunta toate articolele la Bing/IndexNow (ChatGPT)\n\nComenzi disponibile:\n/ping - test dus-intors\n/status - starea serverului\n/costuri - D1: randuri citite/scrise si cost estimat\n/ore [H] - citiri/scrieri pe ore, de la ora H (implicit 1)\n/zile - ultimele 7 zile\n/noi - firme noi pe luna + diferenta fata de luna precedenta\n/segmente - firme pe vechime (sub 1 an, 1-2, 2-3, peste 3)\n/segmente bilant - la fel, plus peste 3 ani cu bilant (~17 s, ~7,5 mil. citiri)\n/sonda - test acces data.gov.ro din Cloudflare (temporar)\n/help - aceasta lista";
 }
 
 async function send(env, chatId, text) {

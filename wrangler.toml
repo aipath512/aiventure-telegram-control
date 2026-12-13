@@ -15,3 +15,7 @@ database_id = "0d6de488-285f-458b-b4b0-5f9ac913c5f1"
 [[kv_namespaces]]
 binding = "BLOG"
 id = "e527e57e43da47bcaae7b66d267bcb95"
+
+# v2.1: Workers AI pentru /verific (titlu SEO, descriere, cuvinte cheie, capitol)
+[ai]
+binding = "AI"
