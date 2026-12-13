@@ -12,13 +12,14 @@ import { waSig } from "./index.js";
  *   /adaug                -> scrie în registrul unic data/intrebari.json din aipath512/aiventure (un commit);
  *                            workflow-ul „intrebari” regenerează paginile, sitemap-ul și anunță IndexNow (~2 minute)
  *   /anulez               -> șterge ciorna de întrebări (dacă e deschisă; altfel ciorna de blog, ca înainte)
+ * /propuneri           -> 10 propuneri din sursele AiVenture (automat zilnic la 8:45); /sterg 3 7 scoate propuneri; /adaug publică
  * /intrebare #12      -> răspuns la întrebarea vizitatorului #12: la /adaug primește linkul pe e-mail (dacă l-a lăsat).
  * Opțional, pe un rând separat în text: „Domeniu: geo” (doar domeniile din registru) și „Sursă: https://...”.
  *
  * Textul răspunsului NU e rescris de AI: se publică exact cum l-ați trimis (se scot doar marcajele [1][2] și lista „Sources”).
  * NEVOI: KV BLOG (aceeași ca blogul), secretul GITHUB_TOKEN (deja folosit de blog), binding AI (Workers AI).
  */
-export const INTREBARI_VERSION = "intrebari v1.6 · 2026-12-13";
+export const INTREBARI_VERSION = "intrebari v1.7 · 2026-12-13";
 const REPO = "aipath512/aiventure";
 const BRANCH = "main";
 const SITE = "https://aiventure.ro";
@@ -63,6 +64,8 @@ export async function intrebareCommand(env, chatId, cmd, rawText, msgId) {
     return "ÎNTREBARE NOUĂ ✍️\nLipiți acum întrebarea și răspunsul (în oricâte mesaje):\n\nQ: întrebarea?\nR: răspunsul...\n\nPuteți pune mai multe perechi Q:/R:. Apoi trimiteți /verific." + vizLine;
   }
   if (cmd === "/verific") return verific(env, chatId);
+  if (cmd === "/propuneri") return propuneri(env, chatId, false);
+  if (cmd === "/sterg") return sterg(env, chatId, String(rawText || "").split(/\s+/).slice(1));
   if (cmd === "/adaug") return adaug(env, chatId);
   if (cmd === "/anulez") { const n = await clear(env, chatId); return n ? "Ciorna de întrebări a fost ștearsă." : "Nicio ciornă de întrebări deschisă."; }
   return "Comandă necunoscută.";
@@ -309,7 +312,9 @@ async function adaug(env, chatId) {
   await clear(env, chatId);
   let mailLine = "";
   if (state.viz) mailLine = "\n\n" + await emailVizitator(env, state.viz, items[0], added[0]);
-  return `PUBLICAT ✅ ${added.length} ${added.length === 1 ? "întrebare" : "întrebări"}.\nPaginile apar în ~2 minute (generare + sitemap + IndexNow):\n\n${added.join("\n")}${mailLine}`;
+  const total = reg.intrebari.filter((x) => x.domeniu === items[0].domeniu && x.publicat).length;
+  const msg = `PUBLICAT ✅ ${added.length} ${added.length === 1 ? "întrebare" : "întrebări"}.\n📊 Ghidul ${items[0].domeniu.toUpperCase()} are acum ${total} de întrebări.\nPaginile apar în ~2 minute (generare + sitemap + IndexNow):\n\n${added.join("\n")}${mailLine}`;
+  return [msg, await postareLinkedin(env, items[0], added[0], total)];
 }
 
 // ---------- e-mail către vizitatorul care a pus întrebarea (aiventure-email, Resend) ----------
@@ -333,4 +338,156 @@ async function emailVizitator(env, viz, item, url) {
 <p style="font-size:12px;color:#777">* Prețurile sunt fără TVA. Ați primit acest e-mail pentru că ați lăsat adresa la întrebarea trimisă pe aiventure.ro. Adresa nu este folosită în alt scop.</p>`;
   const r = await env.EMAIL.trimite({ catre: row.email, subiect: "Răspunsul la întrebarea dumneavoastră · AiVenture", html, site: "aiventure.ro" }).catch((e) => ({ ok: false, eroare: String(e && e.message || e) }));
   return (r && r.ok ? `📧 E-mail trimis vizitatorului #${viz} (${row.email}).` : `⚠️ E-mailul către ${row.email} nu a plecat: ${r && r.eroare || "eroare"}.`) + wa;
+}
+
+// =====================================================================================================
+// v1.7 · PROPUNERI ZILNICE — 10 întrebări pe zi scrise de AI DOAR din sursele AiVenture (pagini și articole de pe aiventure.ro),
+// trimise pe Telegram ca previzualizare. Nimic nu se publică fără /adaug. /sterg 3 7 scoate propunerile 3 și 7.
+// =====================================================================================================
+const kProp = (c) => `q:prop:${c}`;
+const K_SURSE = "q:surse:folosite";
+const K_EPISOD = "q:episod";
+const SURSE_FIXE = ["/servicii-geo/", "/geo/", "/servicii-geo/barometrul-geo/", "/studii-de-caz/", "/dovezi/", "/audit/"];
+
+async function listaSurse() {
+  const out = [...SURSE_FIXE];
+  try {
+    const r = await fetch(`${SITE}/blog/articles.json`, { cf: { cacheTtl: 600 } });
+    const j = await r.json();
+    const arr = (Array.isArray(j) ? j : j.articles || []).slice().sort((a, b) => String(b.published || "").localeCompare(String(a.published || "")));
+    for (const a of arr) if (a.slug && a.status !== "draft") out.push(`/blog/${a.slug}/`);
+  } catch (_) { /* rămân sursele fixe */ }
+  return out;
+}
+
+async function textPagina(path) {
+  const r = await fetch(SITE + path, { headers: { "User-Agent": "aiventure-telegram-control/propuneri" } });
+  if (!r.ok) return "";
+  let h = await r.text();
+  const m = h.match(/<main[\s\S]*?<\/main>/i) || h.match(/<article[\s\S]*?<\/article>/i);
+  if (m) h = m[0];
+  return h.replace(/<(script|style|nav|footer|header|form|svg)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<br\s*\/?>|<\/(p|li|h[1-6]|div|tr)>/gi, "\n").replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim().slice(0, 14000);
+}
+
+const normQ = (s) => slugify(s).split("-").filter((w) => w.length > 2);
+function seamana(a, b) {
+  const x = new Set(normQ(a)), y = new Set(normQ(b));
+  if (!x.size || !y.size) return false;
+  let i = 0; for (const w of x) if (y.has(w)) i++;
+  return i / (x.size + y.size - i) >= 0.6;
+}
+
+async function genereazaDinSursa(env, path, capitole, existente) {
+  const text = await textPagina(path);
+  if (text.length < 400) return [];
+  const caps = Object.entries(capitole).sort().map(([k, v]) => `${k} = ${v}`).join("\n");
+  const prompt = `Ești editorul ghidului „GEO — întrebări și răspunsuri” al firmei AiVenture S.R.L. (București).
+Mai jos este textul unei pagini publicate de AiVenture. Scrie până la 10 perechi întrebare–răspuns pe care un patron de firmă din România
+le-ar pune despre vizibilitatea firmei în Google și în asistenții AI (GEO, SEO pentru AI) și la care textul răspunde.
+REGULI STRICTE:
+- Folosește DOAR informații din text. Nu adăuga cifre, prețuri, nume sau promisiuni care nu apar în text. Dacă textul nu ajunge, scrie mai puține perechi (chiar 0).
+- Întrebarea se înțelege singură, fără să fi citit pagina (nu „ce arată tabelul de mai sus”). Formulare naturală, ca într-o căutare.
+- Răspunsul: 2–4 propoziții, în română, adresare politicoasă („dumneavoastră”), direct la subiect. Prețurile se dau cu „fără TVA” dacă textul le dă.
+- Nu promite rezultate garantate în ChatGPT sau Google.
+Întoarce DOAR un tablou JSON, fără alt text:
+[{"q":"...?","a":"...","capitol":"NN"}]
+Capitole (alege STRICT un cod):
+${caps}
+
+TEXTUL PAGINII (${SITE}${path}):
+${text}`;
+  let arr = [];
+  try {
+    const out = await env.AI.run(MODEL, { messages: [{ role: "user", content: prompt }], max_tokens: 2200, temperature: 0.3 });
+    const resp = out && out.response;
+    if (Array.isArray(resp)) arr = resp;
+    else { const t = String(resp || ""); const m = t.match(/\[[\s\S]*\]/); arr = m ? JSON.parse(m[0]) : []; }
+  } catch (_) { return []; }
+  const items = [];
+  for (const x of arr) {
+    const q = String(x && x.q || "").replace(/\s+/g, " ").trim();
+    const a = String(x && x.a || "").replace(/\s+/g, " ").trim();
+    if (q.length < 12 || !q.endsWith("?") || a.length < 60) continue;
+    if (existente.some((e) => seamana(e, q)) || items.some((e) => seamana(e.q, q))) continue;
+    let cap = String(x.capitol || "").padStart(2, "0");
+    cap = strongChapter(q, capitole) || (capitole[cap] ? cap : guessChapter(q + " " + a, capitole));
+    items.push({
+      domeniu: "geo", capitol: cap, slug: slugify(q), q, a, sursa: SITE + path, serviciu: "GEO-01", publicat: true,
+      data: new Date().toISOString().slice(0, 10), titlu_seo: q.length <= 65 ? q : q.slice(0, 62).replace(/\s+\S*$/, "") + "…", descriere: shortDesc(a),
+      cuvinte_cheie: [], origine: "propunere-zilnica"
+    });
+    if (items.length >= 10) break;
+  }
+  return items;
+}
+
+function textPropuneri(items, sursa, total) {
+  const lines = [`📬 ${items.length} PROPUNERI PENTRU AZI`, `Sursa: ${SITE}${sursa}`, `📊 Ghidul are acum ${total} de întrebări.`];
+  items.forEach((x, i) => lines.push("", `${i + 1}. ${x.q}`, `   ${x.a.slice(0, 160)}${x.a.length > 160 ? "…" : ""}`, `   Capitol ${x.capitol}`));
+  lines.push("", "✅ /adaug — publică toate", "✂️ /sterg 3 7 — scoate propunerile 3 și 7, apoi /adaug", "🗑 /anulez — renunțați (mâine vin altele)");
+  return lines.join("\n");
+}
+
+// Generează propunerile: din cron (zilnic) sau la comanda /propuneri. Încearcă sursele nefolosite, pe rând, până găsește ceva.
+export async function propuneri(env, chatId, dinCron = false) {
+  if (!env.AI || !env.GITHUB_TOKEN || !env.BLOG) return "Propuneri: lipsesc AI / GITHUB_TOKEN / BLOG.";
+  // o ciornă proprie deschisă nu se strică: propunerile așteaptă
+  const ocupat = await env.BLOG.get(kState(chatId));
+  if (!dinCron || !ocupat) {
+    const pastrate = await env.BLOG.get(kProp(chatId));
+    if (pastrate && !dinCron) {
+      const p = JSON.parse(pastrate);
+      await env.BLOG.put(kState(chatId), JSON.stringify({ t: Date.now(), propuneri: true }), { expirationTtl: TTL });
+      await env.BLOG.put(kPreview(chatId), JSON.stringify(p.items), { expirationTtl: TTL });
+      await env.BLOG.delete(kProp(chatId));
+      return textPropuneri(p.items, p.sursa, p.total);
+    }
+  }
+  const { reg } = await readRegistry(env);
+  const capitole = reg._meta.capitole.geo;
+  const existente = reg.intrebari.map((x) => x.q);
+  const total = reg.intrebari.filter((x) => x.domeniu === "geo" && x.publicat).length;
+  let folosite = []; try { folosite = JSON.parse(await env.BLOG.get(K_SURSE) || "[]"); } catch (_) {}
+  const toate = await listaSurse();
+  const ramase = toate.filter((p) => !folosite.includes(p));
+  if (!ramase.length) return `📭 Am folosit toate cele ${toate.length} surse (pagini și articole). Publicați un articol nou pe blog sau trimiteți întrebări din comentarii cu /intrebare.\n📊 Ghidul are ${total} de întrebări.`;
+  let items = [], sursa = "";
+  for (const p of ramase.slice(0, dinCron ? 3 : 1)) {   // cron: până la 3 surse; comanda /propuneri: 1 sursă (răspuns în ~15 s)
+    folosite.push(p);
+    items = await genereazaDinSursa(env, p, capitole, existente);
+    if (items.length) { sursa = p; break; }
+  }
+  await env.BLOG.put(K_SURSE, JSON.stringify(folosite));
+  if (!items.length) return `Nu am găsit azi întrebări noi în sursele încercate (${folosite.slice(-3).join(", ")}). Încerc altele mâine sau trimiteți /propuneri.`;
+  if (dinCron && ocupat) {
+    await env.BLOG.put(kProp(chatId), JSON.stringify({ items, sursa, total }), { expirationTtl: TTL });
+    return `📬 Am pregătit ${items.length} propuneri pentru azi (sursa: ${SITE}${sursa}).\nAveți o ciornă deschisă, așa că le țin deoparte: trimiteți /propuneri când terminați.`;
+  }
+  await env.BLOG.put(kState(chatId), JSON.stringify({ t: Date.now(), propuneri: true }), { expirationTtl: TTL });
+  await env.BLOG.put(kPreview(chatId), JSON.stringify(items), { expirationTtl: TTL });
+  return textPropuneri(items, sursa, total);
+}
+
+export async function sterg(env, chatId, args) {
+  const raw = await env.BLOG.get(kPreview(chatId));
+  if (!raw) return "Nu am propuneri deschise. Trimiteți /propuneri.";
+  const items = JSON.parse(raw);
+  const scoase = new Set((args || []).join(" ").split(/[\s,;]+/).map(Number).filter((n) => n >= 1 && n <= items.length));
+  if (!scoase.size) return `Folosire: /sterg 3 7 (numere între 1 și ${items.length}).`;
+  const rest = items.filter((_, i) => !scoase.has(i + 1));
+  await env.BLOG.put(kPreview(chatId), JSON.stringify(rest), { expirationTtl: TTL });
+  if (!rest.length) { await clear(env, chatId); return "Am scos toate propunerile. Nimic de publicat."; }
+  return `Am scos ${[...scoase].sort((a, b) => a - b).join(", ")}. Rămân ${rest.length}:\n\n${rest.map((x, i) => `${i + 1}. ${x.q}`).join("\n")}\n\n✅ /adaug — publică`;
+}
+
+// Postarea LinkedIn a zilei, cu numărul real de întrebări din ghid (după /adaug).
+export async function postareLinkedin(env, item, url, total) {
+  const ep = (Number(await env.BLOG.get(K_EPISOD)) || 1);
+  await env.BLOG.put(K_EPISOD, String(ep + 1));
+  const prima = item.a.split(";;")[0].split(/(?<=[.!?])\s/)[0];
+  const utm = "?utm_source=linkedin&utm_medium=social&utm_campaign=serie-vizibilitate-ai";
+  return `📋 POSTAREA LINKEDIN DE AZI (copiați tot mesajul de mai jos):\n\n🤖 Totul despre vizibilitatea în AI · #${ep}\n\n❓ ${item.q}\n\n👉 ${prima}\n\n📖 Răspunsul complet:\n${url}${utm}\n\n📚 Ghidul GEO: ${total} de întrebări și răspunsuri, întrebări noi în fiecare zi\n🎤 Pe telefon e un chat: scrieți sau VORBIȚI întrebarea\n🔊 Răspunsul îl puteți și ASCULTA\n👉 ${SITE}/intrebari/geo/${utm}\n\nCe întrebare despre AI și firma dumneavoastră vă frământă? Scrieți-o în comentarii, iar răspunsul devine episodul de mâine. 👇\n\n#VizibilitateAI #GEO #ChatGPT #SEO #IMM #România`;
 }

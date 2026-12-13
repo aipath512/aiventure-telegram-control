@@ -29,3 +29,7 @@ database_id = "576bdffc-0530-4f69-8c01-72fc45f12cb0"
 [[services]]
 binding = "EMAIL"
 service = "aiventure-email"
+
+# v2.6: propunerile zilnice de întrebări (06:45 UTC = 8:45 București iarna, 9:45 vara)
+[triggers]
+crons = ["45 6 * * *"]
