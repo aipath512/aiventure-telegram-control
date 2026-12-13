@@ -18,7 +18,7 @@ import { waSig } from "./index.js";
  * Textul răspunsului NU e rescris de AI: se publică exact cum l-ați trimis (se scot doar marcajele [1][2] și lista „Sources”).
  * NEVOI: KV BLOG (aceeași ca blogul), secretul GITHUB_TOKEN (deja folosit de blog), binding AI (Workers AI).
  */
-export const INTREBARI_VERSION = "intrebari v1.5 · 2026-12-13";
+export const INTREBARI_VERSION = "intrebari v1.6 · 2026-12-13";
 const REPO = "aipath512/aiventure";
 const BRANCH = "main";
 const SITE = "https://aiventure.ro";
@@ -135,7 +135,8 @@ function cleanAnswer(a) {
   return String(a)
     .replace(/\s*\[(?:web|source|sursa)?:?\s*\d+(?:\s*[,–-]\s*\d+)*\]/gi, "")   // marcajele [1][2], [1, 2], [1-3], [web:3] ale Perplexity / ChatGPT
     .replace(/[ \t]+/g, " ")
-    .split(/\n\s*\n+/).map((p) => p.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean)
+    .replace(/\n\s*(?=[•▪◦*-]\s|\d{1,2}[.)]\s)/g, "\n\n")   // fiecare punct de listă sau pas numerotat = paragraf separat
+    .split(/\n\s*\n+/).map((p) => p.replace(/\s*\n\s*/g, " ").replace(/^[•▪◦*]\s+/, "• ").trim()).filter(Boolean)
     .join(";;");                                   // ;; = paragraf nou în generator
 }
 
