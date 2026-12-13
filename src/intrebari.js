@@ -17,7 +17,7 @@
  * Textul răspunsului NU e rescris de AI: se publică exact cum l-ați trimis (se scot doar marcajele [1][2] și lista „Sources”).
  * NEVOI: KV BLOG (aceeași ca blogul), secretul GITHUB_TOKEN (deja folosit de blog), binding AI (Workers AI).
  */
-export const INTREBARI_VERSION = "intrebari v1.3 · 2026-12-13";
+export const INTREBARI_VERSION = "intrebari v1.4 · 2026-12-13";
 const REPO = "aipath512/aiventure";
 const BRANCH = "main";
 const SITE = "https://aiventure.ro";
@@ -53,8 +53,8 @@ export async function intrebareCommand(env, chatId, cmd, rawText, msgId) {
     if (m) {
       inline = inline.slice(m[0].length);
       viz = Number(m[1]);
-      const row = env.LEADS ? await env.LEADS.prepare("SELECT intrebare, email FROM intrebari_vizitatori WHERE id = ?").bind(viz).first().catch(() => null) : null;
-      vizLine = row ? `\n\nLegată de întrebarea vizitatorului #${viz}: „${String(row.intrebare).slice(0, 160)}”\n${row.email ? "La /adaug îi trimit linkul pe e-mail: " + row.email : "Vizitatorul nu a lăsat e-mail."}` : `\n\n⚠️ Nu găsesc întrebarea vizitatorului #${viz}.`;
+      const row = env.LEADS ? await env.LEADS.prepare("SELECT * FROM intrebari_vizitatori WHERE id = ?").bind(viz).first().catch(() => null) : null;
+      vizLine = row ? `\n\nLegată de întrebarea vizitatorului #${viz}: „${String(row.intrebare).slice(0, 160)}”\n${row.email ? "La /adaug îi trimit linkul pe e-mail: " + row.email : "Vizitatorul nu a lăsat e-mail."}${row.telefon ? "\nLa /adaug primiți și linkul de WhatsApp: +" + row.telefon : ""}` : `\n\n⚠️ Nu găsesc întrebarea vizitatorului #${viz}.`;
       if (!row) viz = null;
     }
     await env.BLOG.put(kState(chatId), JSON.stringify({ t: Date.now(), viz }), { expirationTtl: TTL });
@@ -314,10 +314,11 @@ async function adaug(env, chatId) {
 const escH = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 async function emailVizitator(env, viz, item, url) {
   if (!env.LEADS || !env.EMAIL) return "E-mail: neconfigurat (LEADS / EMAIL).";
-  const row = await env.LEADS.prepare("SELECT intrebare, email FROM intrebari_vizitatori WHERE id = ?").bind(viz).first().catch(() => null);
+  const row = await env.LEADS.prepare("SELECT * FROM intrebari_vizitatori WHERE id = ?").bind(viz).first().catch(() => null);
   if (!row) return `E-mail: nu găsesc întrebarea vizitatorului #${viz}.`;
+  const wa = row.telefon ? `\n📲 Trimiteți-i și pe WhatsApp: https://wa.me/${row.telefon}?text=${encodeURIComponent("Bună ziua, sunt Dan Ionescu de la AiVenture. Am publicat răspunsul la întrebarea dumneavoastră: " + url)}` : "";
   await env.LEADS.prepare("UPDATE intrebari_vizitatori SET stare = 'raspunsa' WHERE id = ?").bind(viz).run().catch(() => {});
-  if (!row.email) return `Întrebarea vizitatorului #${viz} marcată „răspunsă” (nu a lăsat e-mail).`;
+  if (!row.email) return `Întrebarea vizitatorului #${viz} marcată „răspunsă” (nu a lăsat e-mail).${wa}`;
   const link = url + "?utm_source=email&utm_medium=raspuns-vizitator&utm_campaign=ghid-intrebari";
   const html = `<p>Bună ziua,</p>
 <p>Ne-ați întrebat pe aiventure.ro: <em>„${escH(row.intrebare)}”</em></p>
@@ -327,5 +328,5 @@ async function emailVizitator(env, viz, item, url) {
 <p>Cu stimă,<br>Dan Ionescu<br>Fondator, AiVenture S.R.L. · București<br>contact@aiventure.ro · WhatsApp +40 737 123 540</p>
 <p style="font-size:12px;color:#777">* Prețurile sunt fără TVA. Ați primit acest e-mail pentru că ați lăsat adresa la întrebarea trimisă pe aiventure.ro. Adresa nu este folosită în alt scop.</p>`;
   const r = await env.EMAIL.trimite({ catre: row.email, subiect: "Răspunsul la întrebarea dumneavoastră · AiVenture", html, site: "aiventure.ro" }).catch((e) => ({ ok: false, eroare: String(e && e.message || e) }));
-  return r && r.ok ? `📧 E-mail trimis vizitatorului #${viz} (${row.email}).` : `⚠️ E-mailul către ${row.email} nu a plecat: ${r && r.eroare || "eroare"}.`;
+  return (r && r.ok ? `📧 E-mail trimis vizitatorului #${viz} (${row.email}).` : `⚠️ E-mailul către ${row.email} nu a plecat: ${r && r.eroare || "eroare"}.`) + wa;
 }

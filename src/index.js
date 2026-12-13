@@ -3,6 +3,7 @@
  *
  * v1.8 față de v1.7: blog v1.4 — IndexNow automat la /publica + comanda /anunta (toate articolele).
  *
+ * v2.4 față de v2.3: telefon WhatsApp al vizitatorului -> link wa.me cu mesajul gata scris (la primire și la /adaug).
  * v2.3 față de v2.2: /intrebare #N leagă răspunsul de întrebarea vizitatorului N; la /adaug vizitatorul primește linkul pe e-mail
  *   (bindings noi: LEADS = D1 aiventure-leads, EMAIL = service aiventure-email).
  * v2.2 față de v2.1: POST /vizitator — întrebările vizitatorilor din chatul ghidului aiventure.ro/intrebari/ vin pe Telegram (max 100/zi).
@@ -67,7 +68,7 @@
 import { blogCommand, blogCollect } from "./blog.js";
 import { handleScrie, scrieLink } from "./scrie.js";
 import { intrebareCommand, intrebareCollect, intrebareOpen } from "./intrebari.js";
-const VERSION = "v2.3 · 2026-12-13";
+const VERSION = "v2.4 · 2026-12-13";
 const GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql";
 const DB_NAMES = { "0d6de488-285f-458b-b4b0-5f9ac913c5f1": "b2b-romania-db" };
 // Cote incluse în Workers Paid (D1): 25 mld citiri / lună, 50 mil scrieri / lună. Peste cotă: 1 USD / mld citiri, 1 USD / mil scrieri.
@@ -94,7 +95,7 @@ async function handleVizitator(request, env) {
   if (request.method !== "POST" || request.headers.get("X-AiVenture-Site") !== "aiventure.ro") return new Response("Not found", { status: 404 });
   let b; try { b = await request.json(); } catch (_) { return Response.json({ ok: false }, { status: 400 }); }
   const cut = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, n);
-  const q = cut(b.q, 500), email = cut(b.email, 120), page = cut(b.page, 200), id = cut(b.id, 12);
+  const q = cut(b.q, 500), email = cut(b.email, 120), page = cut(b.page, 200), id = cut(b.id, 12), tel = cut(b.tel, 16).replace(/\D/g, "");
   if (q.length < 8 || !env.TELEGRAM_CHAT_ID) return Response.json({ ok: false }, { status: 400 });
   if (env.BLOG) {
     const k = `viz:${new Date().toISOString().slice(0, 10)}`;
@@ -102,7 +103,7 @@ async function handleVizitator(request, env) {
     if (n >= 100) return Response.json({ ok: false, error: "plafon" }, { status: 429 });
     await env.BLOG.put(k, String(n + 1), { expirationTtl: 172800 });
   }
-  await send(env, env.TELEGRAM_CHAT_ID, `❓ ÎNTREBARE DE LA UN VIZITATOR${id ? " #" + id : ""}\n\n${q}\n\nPagina: https://aiventure.ro${page.startsWith("/") ? page : "/"}\nE-mail: ${email || "(nu a lăsat)"}\n\nCa s-o adăugați în ghid: /intrebare, apoi Q: ... R: ...`);
+  await send(env, env.TELEGRAM_CHAT_ID, `❓ ÎNTREBARE DE LA UN VIZITATOR${id ? " #" + id : ""}\n\n${q}\n\nPagina: https://aiventure.ro${page.startsWith("/") ? page : "/"}\nE-mail: ${email || "(nu a lăsat)"}\nWhatsApp: ${tel ? "+" + tel + "\n📲 Scrieți-i acum: https://wa.me/" + tel + "?text=" + encodeURIComponent("Bună ziua, sunt Dan Ionescu de la AiVenture. Am primit întrebarea dumneavoastră de pe aiventure.ro: „" + q.slice(0, 200) + "”. Vă răspund în curând.") : "(nu a lăsat)"}\n\nCa s-o adăugați în ghid: /intrebare #${id || "N"}, apoi Q: ... R: ...`);
   return Response.json({ ok: true });
 }
 
