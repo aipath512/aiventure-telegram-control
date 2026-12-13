@@ -16,7 +16,7 @@
  * Textul răspunsului NU e rescris de AI: se publică exact cum l-ați trimis (se scot doar marcajele [1][2] și lista „Sources”).
  * NEVOI: KV BLOG (aceeași ca blogul), secretul GITHUB_TOKEN (deja folosit de blog), binding AI (Workers AI).
  */
-export const INTREBARI_VERSION = "intrebari v1.1 · 2026-12-13";
+export const INTREBARI_VERSION = "intrebari v1.2 · 2026-12-13";
 const REPO = "aipath512/aiventure";
 const BRANCH = "main";
 const SITE = "https://aiventure.ro";
@@ -88,12 +88,14 @@ const Q_RE = /^\s*(?:q|î|i|intrebare|întrebare|intrebarea|întrebarea)\s*[:.)-
 const R_RE = /^\s*(?:r|a|raspuns|răspuns|raspunsul|răspunsul)\s*[:.)-]\s*/i;
 
 export function parsePairs(text) {
-  let domeniu = "", sursa = "";
+  let domeniu = "", sursa = "", capitol = "";
   const lines = String(text).replace(/\r/g, "").split("\n");
   const pairs = []; let cur = null, mode = "";
   for (let line of lines) {
     const d = line.match(/^\s*domeniu\s*:\s*([a-z0-9-]+)\s*$/i);
     if (d) { domeniu = d[1].toLowerCase(); continue; }
+    const c = line.match(/^\s*capitol(?:ul)?\s*:\s*(\d{1,2})\b/i);
+    if (c) { capitol = c[1].padStart(2, "0"); continue; }
     const s = line.match(/^\s*(?:sursa|sursă)\s*:\s*(https?:\/\/\S+)\s*$/i);
     if (s) { sursa = s[1]; continue; }
     if (/^\s*(sources|surse)\s*:?\s*$/i.test(line)) { mode = "sources"; continue; }
@@ -109,7 +111,7 @@ export function parsePairs(text) {
     else if (mode === "a") cur.a.push(line);
   }
   return {
-    domeniu, sursa,
+    domeniu, sursa, capitol,
     pairs: pairs.map((p) => ({
       q: p.q.replace(/\s+/g, " ").trim(),
       a: cleanAnswer(p.a.join("\n")),
@@ -207,6 +209,13 @@ function shortDesc(a) {
   const t = String(a).replace(/;;/g, " ").replace(/\s+/g, " ").trim();
   return t.length <= 155 ? t : t.slice(0, 152).replace(/\s+\S*$/, "") + "…";
 }
+// Reguli sigure, aplicate DOAR pe întrebare, peste alegerea AI-ului.
+function strongChapter(q, capitole) {
+  const s = q.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (capitole["10"] && /\b(cat costa|cost|pret|preturi|tarif|buget|lei|euro)\b/.test(s)) return "10";
+  if (capitole["07"] && /google business|fisa google|google maps|\bgbp\b/.test(s)) return "07";
+  return "";
+}
 function guessChapter(t, capitole) {
   const s = t.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const rules = [["07", /google business|fisa google|google maps|gbp/], ["02", /diferenta|seo vs|aeo|aio|fata de seo/],
@@ -222,7 +231,7 @@ function guessChapter(t, capitole) {
 async function verific(env, chatId) {
   if (!(await env.BLOG.get(kState(chatId)))) return "Nicio întrebare deschisă. Trimiteți /intrebare.";
   if (!env.GITHUB_TOKEN) return "Întrebări: lipsește secretul GITHUB_TOKEN.";
-  const { domeniu, sursa, pairs } = parsePairs(await loadText(env, chatId));
+  const { domeniu, sursa, capitol, pairs } = parsePairs(await loadText(env, chatId));
   if (!pairs.length) return "Nu am găsit nicio pereche. Scrieți așa:\n\nQ: întrebarea?\nR: răspunsul...\n\nApoi /verific.";
   if (pairs.length > 10) return `Ați trimis ${pairs.length} perechi; maximum 10 odată. /anulez și trimiteți în mai multe tranșe.`;
   const { reg } = await readRegistry(env);
@@ -235,6 +244,9 @@ async function verific(env, chatId) {
   const items = [], lines = [`PREVIZUALIZARE · ${pairs.length} ${pairs.length === 1 ? "întrebare" : "întrebări"} · ghid ${domenii[dom]}`];
   for (const [i, p] of pairs.entries()) {
     const meta = await aiMeta(env, p.q, p.a, capitole);
+    const rule = strongChapter(p.q, capitole);
+    if (capitol && capitole[capitol]) meta.capitol = capitol;          // ales de dumneavoastră: „Capitol: 10”
+    else if (rule) meta.capitol = rule;                                 // regulă sigură (ex. prețuri -> 10)
     let slug = slugify(p.q) || "intrebare", n = 2;
     const dup = usedQ.has(slugify(p.q));
     while (used.has(slug)) slug = `${slugify(p.q)}-${n++}`;
@@ -256,7 +268,7 @@ async function verific(env, chatId) {
     if (!meta.ai) lines.push("(AI indisponibil: am completat automat, fără AI)");
   }
   await env.BLOG.put(kPreview(chatId), JSON.stringify(items), { expirationTtl: TTL });
-  lines.push("", "✅ /adaug — publică pe site", "✏️ Corectare: trimiteți textul corectat (Q:/R:), apoi din nou /verific", "🗑 /anulez — renunțați");
+  lines.push("", "✅ /adaug — publică pe site", "✏️ Alt capitol: trimiteți „Capitol: 10” (numărul dorit), apoi /verific", "✏️ Corectare text: trimiteți textul corectat (Q:/R:), apoi /verific", "🗑 /anulez — renunțați");
   return lines.join("\n");
 }
 
