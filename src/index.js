@@ -3,6 +3,8 @@
  *
  * v1.8 față de v1.7: blog v1.4 — IndexNow automat la /publica + comanda /anunta (toate articolele).
  *
+ * v2.3 față de v2.2: /intrebare #N leagă răspunsul de întrebarea vizitatorului N; la /adaug vizitatorul primește linkul pe e-mail
+ *   (bindings noi: LEADS = D1 aiventure-leads, EMAIL = service aiventure-email).
  * v2.2 față de v2.1: POST /vizitator — întrebările vizitatorilor din chatul ghidului aiventure.ro/intrebari/ vin pe Telegram (max 100/zi).
  * v2.1 față de v2.0: ÎNTREBĂRI (src/intrebari.js) — /intrebare, /verific, /adaug: Q/R lipite în Telegram -> AI completează titlu SEO,
  *   descriere, cuvinte cheie, capitol -> registrul data/intrebari.json din aipath512/aiventure -> paginile /intrebari/<domeniu>/.
@@ -65,7 +67,7 @@
 import { blogCommand, blogCollect } from "./blog.js";
 import { handleScrie, scrieLink } from "./scrie.js";
 import { intrebareCommand, intrebareCollect, intrebareOpen } from "./intrebari.js";
-const VERSION = "v2.2 · 2026-12-13";
+const VERSION = "v2.3 · 2026-12-13";
 const GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql";
 const DB_NAMES = { "0d6de488-285f-458b-b4b0-5f9ac913c5f1": "b2b-romania-db" };
 // Cote incluse în Workers Paid (D1): 25 mld citiri / lună, 50 mil scrieri / lună. Peste cotă: 1 USD / mld citiri, 1 USD / mil scrieri.

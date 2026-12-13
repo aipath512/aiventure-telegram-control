@@ -19,3 +19,13 @@ id = "e527e57e43da47bcaae7b66d267bcb95"
 # v2.1: Workers AI pentru /verific (titlu SEO, descriere, cuvinte cheie, capitol)
 [ai]
 binding = "AI"
+
+# v2.3: întrebările vizitatorilor ghidului (D1 aiventure-leads, tabela intrebari_vizitatori) + e-mail prin aiventure-email
+[[d1_databases]]
+binding = "LEADS"
+database_name = "aiventure-leads"
+database_id = "576bdffc-0530-4f69-8c01-72fc45f12cb0"
+
+[[services]]
+binding = "EMAIL"
+service = "aiventure-email"
