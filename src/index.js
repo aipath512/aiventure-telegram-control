@@ -3,6 +3,7 @@
  *
  * v1.8 față de v1.7: blog v1.4 — IndexNow automat la /publica + comanda /anunta (toate articolele).
  *
+ * v2.2 față de v2.1: POST /vizitator — întrebările vizitatorilor din chatul ghidului aiventure.ro/intrebari/ vin pe Telegram (max 100/zi).
  * v2.1 față de v2.0: ÎNTREBĂRI (src/intrebari.js) — /intrebare, /verific, /adaug: Q/R lipite în Telegram -> AI completează titlu SEO,
  *   descriere, cuvinte cheie, capitol -> registrul data/intrebari.json din aipath512/aiventure -> paginile /intrebari/<domeniu>/.
  *   /anulez șterge întâi ciorna de întrebări, dacă e deschisă. Binding nou: AI (Workers AI).
@@ -64,7 +65,7 @@
 import { blogCommand, blogCollect } from "./blog.js";
 import { handleScrie, scrieLink } from "./scrie.js";
 import { intrebareCommand, intrebareCollect, intrebareOpen } from "./intrebari.js";
-const VERSION = "v2.1 · 2026-12-13";
+const VERSION = "v2.2 · 2026-12-13";
 const GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql";
 const DB_NAMES = { "0d6de488-285f-458b-b4b0-5f9ac913c5f1": "b2b-romania-db" };
 // Cote incluse în Workers Paid (D1): 25 mld citiri / lună, 50 mil scrieri / lună. Peste cotă: 1 USD / mld citiri, 1 USD / mil scrieri.
@@ -80,9 +81,28 @@ export default {
     if (url.pathname === "/setup") return handleSetup(request, env, url);
     if (url.pathname === "/scrie" || url.pathname.startsWith("/scrie/")) return handleScrie(request, env, url);
     if (url.pathname === "/telegram") return handleTelegram(request, env, ctx);
+    if (url.pathname === "/vizitator") return handleVizitator(request, env);
     return new Response("Not found", { status: 404 });
   }
 };
+
+// v2.2: întrebare de la un vizitator al ghidului (trimisă de aiventure.ro/api/intrebare-vizitator, care o salvează în D1).
+// Doar anunță pe Telegram. Plafon: 100 de anunțuri pe zi (KV), ca să nu poată fi folosit pentru spam.
+async function handleVizitator(request, env) {
+  if (request.method !== "POST" || request.headers.get("X-AiVenture-Site") !== "aiventure.ro") return new Response("Not found", { status: 404 });
+  let b; try { b = await request.json(); } catch (_) { return Response.json({ ok: false }, { status: 400 }); }
+  const cut = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, n);
+  const q = cut(b.q, 500), email = cut(b.email, 120), page = cut(b.page, 200), id = cut(b.id, 12);
+  if (q.length < 8 || !env.TELEGRAM_CHAT_ID) return Response.json({ ok: false }, { status: 400 });
+  if (env.BLOG) {
+    const k = `viz:${new Date().toISOString().slice(0, 10)}`;
+    const n = Number(await env.BLOG.get(k)) || 0;
+    if (n >= 100) return Response.json({ ok: false, error: "plafon" }, { status: 429 });
+    await env.BLOG.put(k, String(n + 1), { expirationTtl: 172800 });
+  }
+  await send(env, env.TELEGRAM_CHAT_ID, `❓ ÎNTREBARE DE LA UN VIZITATOR${id ? " #" + id : ""}\n\n${q}\n\nPagina: https://aiventure.ro${page.startsWith("/") ? page : "/"}\nE-mail: ${email || "(nu a lăsat)"}\n\nCa s-o adăugați în ghid: /intrebare, apoi Q: ... R: ...`);
+  return Response.json({ ok: true });
+}
 
 function safeEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
